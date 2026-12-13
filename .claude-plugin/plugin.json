@@ -1,0 +1,11 @@
+{
+  "name": "consumo-plano",
+  "version": "0.6.0",
+  "description": "Mostra à direita da caixa de mensagem o consumo do plano: janela de 5 horas e semanal, com a hora da renovação (horário de Brasília).",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "Eduardo Andreolla"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/eduardo-andreolla/consumo-plano"
+}

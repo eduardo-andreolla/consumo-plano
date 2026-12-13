@@ -1,0 +1,13 @@
+{
+  "name": "consumo-plano",
+  "description": "Barra de consumo do plano do Claude (5h e semanal) ao lado da caixa de mensagem.",
+  "owner": {
+    "name": "Eduardo Andreolla"
+  },
+  "plugins": [
+    {
+      "name": "consumo-plano",
+      "source": "./"
+    }
+  ]
+}
