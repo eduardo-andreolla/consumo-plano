@@ -32,13 +32,19 @@ function quando(iso: string | undefined, agoraMs: number): string {
   return `${DIAS[alvo.getUTCDay()]} ${hora}`
 }
 
-function deLimites(limites: SessionRateLimit[]): Consumo | null {
+function deLimites(limites: SessionRateLimit[], lidoEm: number): Consumo | null {
   const pega = (kind: string): Janela | null => {
     const l = limites.find(x => x.kind === kind)
     return l ? { percentUsed: l.percentUsed, resetsAt: l.resetsAt } : null
   }
-  const c: Consumo = { cinco: pega('five_hour'), semana: pega('seven_day') }
+  const c: Consumo = { cinco: pega('five_hour'), semana: pega('seven_day'), lidoEm }
   return c.cinco || c.semana ? c : null
+}
+
+// "14:32:05" no horário de Brasília.
+function horaCompleta(ms: number): string {
+  const d = brasilia(ms)
+  return `${dois(d.getUTCHours())}:${dois(d.getUTCMinutes())}:${dois(d.getUTCSeconds())}`
 }
 
 const LARGURA_BARRA = 10
@@ -94,6 +100,7 @@ function ehUltima(v: unknown): v is Ultima {
 // Consumo da conta inteira (CMD, outras conversas, Mac), direto do servidor.
 // null quando não deu (sem login, 429, erro).
 async function buscarConta($: EngineInterface): Promise<Consumo | null> {
+  const lidoEm = await $.clock.now()
   const auth = await $.session.authorize()
   if (!auth) return null
   const r = await $.http.fetch(URL_CONSUMO, {
@@ -103,7 +110,7 @@ async function buscarConta($: EngineInterface): Promise<Consumo | null> {
   })
   if (!r.ok) return null
   const d = JSON.parse(r.text) as { five_hour?: JanelaApi; seven_day?: JanelaApi }
-  const c: Consumo = { cinco: daApi(d.five_hour), semana: daApi(d.seven_day) }
+  const c: Consumo = { cinco: daApi(d.five_hour), semana: daApi(d.seven_day), lidoEm }
   return c.cinco || c.semana ? c : null
 }
 
@@ -148,7 +155,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const r = await next(e)
     try {
-      const c = deLimites((await $.session.usage()).rateLimits)
+      const c = deLimites((await $.session.usage()).rateLimits, await $.clock.now())
       if (c) await update($, consumo, () => c)
     } catch {
       // sem leitura agora
@@ -162,7 +169,7 @@ export const register: Register = on => {
 
   on('session.measure', async ($, e, next) => {
     if (!contaOk) {
-      const c = deLimites(e.rateLimits)
+      const c = deLimites(e.rateLimits, await $.clock.now())
       if (c) await update($, consumo, () => c)
     }
     return next(e)
@@ -172,7 +179,7 @@ export const register: Register = on => {
     let c = await read($, consumo)
     if (!c) {
       try {
-        c = deLimites((await $.session.usage()).rateLimits)
+        c = deLimites((await $.session.usage()).rateLimits, await $.clock.now())
       } catch {
         c = null
       }
@@ -187,6 +194,16 @@ export const register: Register = on => {
     const max = e.props.maxColumns
     // rótulo(3) + espaço + barra(10) + espaço + "100%"(4)
     const baseLargura = 3 + 1 + LARGURA_BARRA + 1 + 4
+
+    // Última linha: quando o número foi lido, no maior texto que couber.
+    const lidoEm = c.lidoEm
+    const textoRodape =
+      lidoEm === undefined
+        ? null
+        : ([`atualizado às ${horaCompleta(lidoEm)}`, `às ${horaCompleta(lidoEm)}`, horaCompleta(lidoEm)].find(
+            t => t.length <= max,
+          ) ?? null)
+    const rodape = textoRodape ? <Text dimColor>{textoRodape}</Text> : null
 
     const linhaBarra = (l: Linha, comHoraAoLado: boolean) => {
       const b = barra(l.pct)
@@ -206,7 +223,12 @@ export const register: Register = on => {
       ...ls.map(l => baseLargura + (l.quando ? ' · renova '.length + l.quando.length : 0)),
     )
     if (larguraUmaLinha <= max) {
-      return <Box flexDirection="column">{ls.map(l => linhaBarra(l, true))}</Box>
+      return (
+        <Box flexDirection="column">
+          {ls.map(l => linhaBarra(l, true))}
+          {rodape}
+        </Box>
+      )
     }
 
     // Não cabe ao lado: o horário vai na linha de baixo de cada barra.
@@ -225,6 +247,7 @@ export const register: Register = on => {
               {l.quando ? <Text dimColor>{textoHora(l.quando)}</Text> : null}
             </Box>
           ))}
+          {rodape}
         </Box>
       )
     }
@@ -233,10 +256,13 @@ export const register: Register = on => {
     const curto = ls.map(l => `${Math.round(l.pct)}%`).join(' · ')
     if (curto.length > max) return next(e)
     return (
-      <Box flexDirection="row">
-        {ls.map((l, i) => (
-          <Text key={l.rotulo} color={cor(l.pct)}>{`${i ? ' · ' : ''}${Math.round(l.pct)}%`}</Text>
-        ))}
+      <Box flexDirection="column">
+        <Box flexDirection="row">
+          {ls.map((l, i) => (
+            <Text key={l.rotulo} color={cor(l.pct)}>{`${i ? ' · ' : ''}${Math.round(l.pct)}%`}</Text>
+          ))}
+        </Box>
+        {rodape}
       </Box>
     )
   })
